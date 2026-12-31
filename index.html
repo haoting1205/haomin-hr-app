@@ -604,7 +604,22 @@ function appLogin(){var u=document.getElementById('app-user').value.trim();var p
 if(db&&!window._hmAuthWaited){window._hmAuthWaited=1;hmAfterAuth(function(){appLogin()});return}if(!db){var localAccts=JSON.parse(localStorage.getItem('hm_app_accounts')||'[]');var acct=localAccts.find(function(a){return a.user===u&&verifyPass(p,a.pass,a.user)});if(acct){finishLogin(acct);return}showErr('請先設定Firebase連線');return}db.collection(fbEnv+'_hrdata').doc('accounts').get().then(function(doc){if(!doc.exists){showErr('無法取得帳號資料');return}var accounts=doc.data().userAccounts||[];var acct=accounts.find(function(a){return a.user===u&&verifyPass(p,a.pass,a.user)});if(!acct){showErr('帳號或密碼錯誤');return}localStorage.setItem('hm_app_accounts',JSON.stringify(accounts));/* [FIX-42] 舊版把明文密碼掛在 acct._plain 上（PIN 功能取消後就沒人用了），
    卻一直留在記憶體裡，只要有別的程式碼不小心把 curAcct 印出來或存起來就會外洩。沒有用途就不要留。 */finishLogin(acct)}).catch(function(e){var localAccts=JSON.parse(localStorage.getItem('hm_app_accounts')||'[]');var acct=localAccts.find(function(a){return a.user===u&&verifyPass(p,a.pass,a.user)});if(acct){document.getElementById('offline-bar').style.display='block';finishLogin(acct)}else{showErr('連線失敗：'+e.message)}})}
 
-function finishLogin(acct){renderAppVersion();curAcct=acct;/* [FIX-12] 舊版把明文密碼寫進手機的 localStorage，手機被拿走或被其他網頁讀到就外洩。
+/* ══ [v3.36.1] 已停用的帳號不可登入 ══════════════════════════════
+   員工離職時，人資系統只把帳號角色改成「已停用」，密碼不變。舊版登入只比對密碼、
+   不看角色，所以停用後仍可用原密碼登入，「記住我」也照樣通過。
+   一般登入、離線登入、記住我最後都會走 finishLogin，所以只在那裡擋一次。
+   擋下時一併清掉這支手機的「記住我」和離線帳號，避免改用離線方式繞過。
+   ⚠ 這是畫面上的檢查，不能取代伺服器登入與資料庫規則。 */
+function hmAcctDisabled(acct){return !!acct&&String(acct.role||'').trim()==='已停用'}
+function _hmBlockDisabled(acct){
+  try{localStorage.removeItem('hm_app_session')}catch(e){}
+  try{
+    var la=JSON.parse(localStorage.getItem('hm_app_accounts')||'[]');
+    if(Array.isArray(la))localStorage.setItem('hm_app_accounts',JSON.stringify(la.filter(function(x){return x&&x.user!==acct.user})));
+  }catch(e){}
+  showErr('此帳號已停用，請洽店長或老闆');
+}
+function finishLogin(acct){if(hmAcctDisabled(acct)){_hmBlockDisabled(acct);return}renderAppVersion();curAcct=acct;/* [FIX-12] 舊版把明文密碼寫進手機的 localStorage，手機被拿走或被其他網頁讀到就外洩。
    改存已雜湊的值，並記錄到期時間（30 天）。 */
 if(document.getElementById('app-remember').checked){
   localStorage.setItem('hm_app_session',JSON.stringify({user:acct.user,ph:acct.pass,exp:Date.now()+30*24*60*60*1000}));
@@ -1445,8 +1460,9 @@ function _appPunchFail(e,rec){
 function syncPunchFromFB(){if(!curEmp||!db)return;_readPunchMonths([ymStr()]).then(function(data){var myToday=data.filter(function(r){if(!r)return false;var now=new Date();var today=now.getFullYear()+'-'+pad(now.getMonth()+1)+'-'+pad(now.getDate());return r.eid===curEmp.id&&r.date===today});if(myToday.length>0){var local=JSON.parse(localStorage.getItem('hm_app_punch')||'[]');myToday.forEach(function(r){if(!local.find(function(x){return x.id===r.id}))local.push(r)});localStorage.setItem('hm_app_punch',JSON.stringify(local));renderPunchToday()}}).catch(function(){})}
 
 
-var APP_VERSION='3.36.0';
+var APP_VERSION='3.36.1';
 var APP_CHANGELOG=[
+{ver:'3.36.1',date:'2026-12-30',changes:['【修正·已停用帳號仍可登入】人資系統停用的帳號，舊版仍可用原密碼登入，「記住我」也會通過。改為一般登入、離線登入、記住我都會擋下，並顯示「此帳號已停用」。只改登入檢查，其他功能與資料格式都沒有變動']},
 {ver:'3.36.0',date:'2026-10-03',changes:[
 '【本版來源】老闆再次要求獨立稽核定位打卡的後門。v3.35.0 已修掉「GPS 誤差沒有上限」（實測確認有效），本版處理另外兩項。',
 '【★修正·台積電店的圍籬是 10 公里，等於沒有驗證】實測：人在 7.3 公里外選台積電店打卡<b>直接成功</b>，而且標記為 needChk=false（＝已驗證、主管不會複核）。依老闆 2026-10-03 決定改為 500 公尺（園區廠辦容許稍大）。<b>⚠ 重要：APP 的內建值只是備援，雲端（管理端「🕐 開閉店時間」）的設定優先 —— 管理端那邊也必須改成 500，否則 10 公里會繼續生效。</b>已實測三種情況：管理端 10000m → 仍可從 7 公里外打卡；管理端 500m → 擋下；管理端未設 → 用 APP 內建 500m 擋下',
